@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Workout of the Day</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --work: #22c55e;
+      --rest: #f59e0b;
+      --pause: #eab308;
+      --border: #334155;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+
+    .container {
+      max-width: 640px;
+      margin: 0 auto;
+      display: grid;
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+
+    h1 {
+      font-size: 1.25rem;
+      margin: 0 0 8px;
+    }
+
+    h1 a {
+      color: inherit;
+      text-decoration: none;
+      border-bottom: 1px solid var(--accent);
+    }
+
+    h1 a:hover,
+    h1 a:focus-visible {
+      color: var(--accent);
+    }
+
+    label {
+      display: block;
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 6px;
+    }
+
+    textarea {
+      width: 100%;
+      min-height: 110px;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.96rem;
+      resize: vertical;
+    }
+
+    .status-box {
+      text-align: center;
+      padding: 14px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.6);
+      border: 1px solid var(--border);
+      margin-bottom: 12px;
+    }
+
+    .phase-label {
+      font-size: 0.95rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      font-weight: 700;
+    }
+
+    .phase-work { color: var(--work); }
+    .phase-rest { color: var(--rest); }
+    .phase-prep { color: var(--accent); }
+    .phase-paused { color: var(--pause); }
+
+    .clock {
+      font-size: 3rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      margin: 4px 0 0;
+    }
+
+    .controls {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      flex: 1;
+      min-width: 120px;
+      padding: 14px 16px;
+      font-size: 1rem;
+      font-weight: 700;
+      border: none;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #082f49;
+    }
+
+    .btn-pause {
+      background: var(--pause);
+      color: #1e293b;
+    }
+
+    .btn-secondary {
+      background: #334155;
+      color: var(--text);
+    }
+
+    .btn-loaded {
+      background: #475569;
+      color: #cbd5e1;
+      opacity: 0.7;
+    }
+
+    .intervals-list {
+      margin: 12px 0 0;
+      padding-left: 20px;
+      font-size: 0.92rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1><a id="wodLink" href="https://www.concept2.com/training/wod" target="_blank" rel="noopener noreferrer">Workout of the Day</a></h1>
+      <label id="wodInputLabel" for="wodInput">Workout for today</label>
+      <textarea id="wodInput" placeholder="Loading wod.json... or paste WOD here, e.g.:&#10;5 x 3 min / 2 min easy&#10;Do five 3 minute pieces. Row/ski/ride for two minutes at light pressure between each piece."></textarea>
+
+      <div class="controls" style="margin-top: 10px;">
+        <button class="btn-secondary" id="loadWodBtn">Create Timer</button>
+        <button class="btn-secondary" id="clearWodBtn">Clear</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="status-box">
+        <div class="phase-label phase-prep" id="phaseLabel">Ready</div>
+        <div class="clock" id="clockDisplay">00:00</div>
+      </div>
+
+      <div class="controls">
+        <button class="btn-primary" id="actionBtn" disabled>Start</button>
+      </div>
+
+      <ol class="intervals-list" id="intervalsList"></ol>
+    </div>
+  </div>
+
+  <script>
+    const WOD_JSON_URL = "./wod.json";
+    const PREP_SECONDS = 10;
+    const COUNTDOWN_WINDOW = 10;
+
+    let audioCtx = null;
+    let tickInterval = null;
+    let schedule = [];
+    let activeRun = [];
+    let currentIndex = -1;
+    let remainingSec = 0;
+    let blockEndTimeMs = 0;
+    let lastAnnouncedSec = null;
+    let wakeBufferPlayedForBlock = false;
+    let isRunning = false;
+    let isPaused = false;
+    let isLoaded = false;
+
+    const wodLinkEl = document.getElementById("wodLink");
+    const wodInputLabelEl = document.getElementById("wodInputLabel");
+    const wodInputEl = document.getElementById("wodInput");
+    const loadWodBtn = document.getElementById("loadWodBtn");
+    const clearWodBtn = document.getElementById("clearWodBtn");
+    const phaseLabelEl = document.getElementById("phaseLabel");
+    const clockDisplayEl = document.getElementById("clockDisplay");
+    const actionBtn = document.getElementById("actionBtn");
+    const intervalsListEl = document.getElementById("intervalsList");
+
+    function updateWorkoutDateLabel() {
+      const formattedDate = new Date()
+        .toLocaleDateString("en-US", {
+          weekday: "short",
+          month: "short",
+          day: "numeric",
+          year: "numeric"
+        })
+        .replace(/,/g, "");
+      wodInputLabelEl.textContent = `Workout for ${formattedDate}`;
+      const fragment = encodeURIComponent(`Your workout for ${formattedDate}`);
+      wodLinkEl.href = `https://www.concept2.com/training/wod#:~:text=${fragment}`;
+    }
+
+    function formatClock(totalSec) {
+      const s = Math.max(0, Math.ceil(totalSec));
+      const mins = Math.floor(s / 60);
+      const secs = s % 60;
+      return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    }
+
+    function ensureAudioContext() {
+      if (!audioCtx) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioContextClass();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+    }
+
+    // Plays a 1-second silent wake-up buffer ahead of transition chimes so Bluetooth wakes cleanly
+    function playSilentWakeBuffer(startTime) {
+      const sampleRate = audioCtx.sampleRate;
+      const buffer = audioCtx.createBuffer(1, sampleRate, sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = 1e-6 * Math.sin((2 * Math.PI * 120 * i) / sampleRate);
+      }
+      const source = audioCtx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(audioCtx.destination);
+      source.start(startTime);
+    }
+
+    function playNote(freq, startTime, duration = 0.15, type = "sine", peakGain = 0.22) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, startTime);
+
+      gain.gain.setValueAtTime(0.0001, startTime);
+      gain.gain.linearRampToValueAtTime(peakGain, startTime + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(startTime);
+      osc.stop(startTime + duration + 0.02);
+    }
+
+    // Ascending 3-note chime (C5 -> E5 -> G5)
+    function playAscendingChime() {
+      ensureAudioContext();
+      const t = audioCtx.currentTime;
+      playNote(523.25, t, 0.16, "triangle", 0.25);
+      playNote(659.25, t + 0.16, 0.16, "triangle", 0.25);
+      playNote(783.99, t + 0.32, 0.25, "triangle", 0.28);
+    }
+
+    // Descending 3-note chime (G5 -> E5 -> C5)
+    function playDescendingChime() {
+      ensureAudioContext();
+      const t = audioCtx.currentTime;
+      playNote(783.99, t, 0.16, "triangle", 0.24);
+      playNote(659.25, t + 0.16, 0.16, "triangle", 0.24);
+      playNote(523.25, t + 0.32, 0.25, "triangle", 0.25);
+    }
+
+    // Single-beat countdown note aligned to a 1-second tick
+    function playOneSecondCountdownNote(secondsLeft) {
+      ensureAudioContext();
+      const t = audioCtx.currentTime;
+      if (secondsLeft <= 3) {
+        playNote(587.33, t, 0.14, "sine", 0.22);
+      } else {
+        playNote(392.0, t, 0.1, "sine", 0.14);
+      }
+    }
+
+    function renderSchedule() {
+      intervalsListEl.innerHTML = "";
+      schedule.forEach((b) => {
+        const li = document.createElement("li");
+        li.textContent = `${b.label} — ${formatClock(b.seconds)}`;
+        intervalsListEl.appendChild(li);
+      });
+    }
+
+    function clearScheduleList() {
+      intervalsListEl.innerHTML = "";
+    }
+
+    function syncActionButton() {
+      if (schedule.length === 0) {
+        actionBtn.disabled = true;
+        actionBtn.textContent = "Start";
+        actionBtn.className = "btn-primary";
+        return;
+      }
+
+      actionBtn.disabled = false;
+      if (isRunning) {
+        actionBtn.textContent = "Pause";
+        actionBtn.className = "btn-pause";
+      } else if (isPaused) {
+        actionBtn.textContent = "Resume";
+        actionBtn.className = "btn-primary";
+      } else {
+        actionBtn.textContent = "Start";
+        actionBtn.className = "btn-primary";
+      }
+    }
+
+    function setLoadedState(loaded) {
+      isLoaded = loaded;
+      if (loaded) {
+        loadWodBtn.textContent = "Created";
+        loadWodBtn.className = "btn-loaded";
+        loadWodBtn.disabled = true;
+      } else {
+        loadWodBtn.textContent = "Create Timer";
+        loadWodBtn.className = "btn-secondary";
+        loadWodBtn.disabled = false;
+      }
+    }
+
+    function parseTimedWorkout(text) {
+      const clean = text.replace(/\s+/g, " ").trim();
+      if (!clean) {
+        return { blocks: [] };
+      }
+
+      const hasDistance = /\b\d[\d,]*\s*(m|meters|metres|km)\b/i.test(clean);
+      const hasTime = /\b\d+\s*(min|mins|minute|minutes|sec|secs|second|seconds)\b/i.test(clean);
+
+      if (hasDistance && !hasTime) {
+        return { blocks: [] };
+      }
+
+      function toSeconds(val, unit) {
+        const n = Number(val);
+        if (/^sec/i.test(unit)) return n;
+        return n * 60;
+      }
+
+      const repeatMatch = clean.match(
+        /(\d+)\s*[x×]\s*(\d+)\s*(min(?:ute)?s?|sec(?:ond)?s?)(?:\s*(?:\/|with|rest)?\s*(\d+)\s*(min(?:ute)?s?|sec(?:ond)?s?))?/i
+      );
+
+      if (repeatMatch) {
+        const rounds = Number(repeatMatch[1]);
+        const workSec = toSeconds(repeatMatch[2], repeatMatch[3]);
+        const restSec = repeatMatch[4] ? toSeconds(repeatMatch[4], repeatMatch[5]) : 0;
+
+        const blocks = [];
+        for (let i = 1; i <= rounds; i++) {
+          blocks.push({ type: "work", label: `Work ${i} of ${rounds}`, seconds: workSec });
+          if (restSec > 0 && i < rounds) {
+            blocks.push({ type: "rest", label: `Rest ${i}`, seconds: restSec });
+          }
+        }
+        return { blocks };
+      }
+
+      const singleMatch = clean.match(/\b(\d+)\s*(min(?:ute)?s?|sec(?:ond)?s?)\b/i);
+      if (singleMatch) {
+        const sec = toSeconds(singleMatch[1], singleMatch[2]);
+        return {
+          blocks: [{ type: "work", label: "Steady Work", seconds: sec }]
+        };
+      }
+
+      return { blocks: [] };
+    }
+
+    function resetRunLoop() {
+      clearInterval(tickInterval);
+      tickInterval = null;
+      isRunning = false;
+      isPaused = false;
+      activeRun = [];
+      currentIndex = -1;
+      remainingSec = 0;
+      blockEndTimeMs = 0;
+      lastAnnouncedSec = null;
+      wakeBufferPlayedForBlock = false;
+      syncActionButton();
+    }
+
+    function loadWorkout() {
+      resetRunLoop();
+      const raw = wodInputEl.value.trim();
+      const parsed = parseTimedWorkout(raw);
+
+      schedule = parsed.blocks;
+      clockDisplayEl.textContent = schedule.length ? formatClock(schedule[0].seconds) : "00:00";
+      phaseLabelEl.textContent = schedule.length ? "Ready" : "No Timer";
+      phaseLabelEl.className = "phase-label phase-prep";
+      setLoadedState(true);
+      renderSchedule();
+      syncActionButton();
+    }
+
+    function clearWorkout() {
+      resetRunLoop();
+      wodInputEl.value = "";
+      schedule = [];
+      clockDisplayEl.textContent = "00:00";
+      phaseLabelEl.textContent = "Ready";
+      phaseLabelEl.className = "phase-label phase-prep";
+      setLoadedState(false);
+      clearScheduleList();
+      syncActionButton();
+    }
+
+    async function loadWodFromJson() {
+      try {
+        const cacheBust = WOD_JSON_URL.includes("?") ? `&t=${Date.now()}` : `?t=${Date.now()}`;
+        const res = await fetch(`${WOD_JSON_URL}${cacheBust}`, { cache: "no-store" });
+        if (!res.ok) return;
+
+        const data = await res.json();
+        if (data && data.status === "ok" && typeof data.wodText === "string" && data.wodText.trim()) {
+          if (data.heading) {
+            wodInputLabelEl.textContent = data.heading;
+          }
+          wodInputEl.value = data.wodText.trim();
+          loadWorkout();
+        }
+      } catch (_) {
+        // Leave textarea ready for manual paste if wod.json isn't reachable
+      }
+    }
+
+    function buildFullRunList() {
+      return [
+        { type: "prep", label: "Get Ready (10s)", seconds: PREP_SECONDS },
+        ...schedule
+      ];
+    }
+
+    function handleTick() {
+      const now = Date.now();
+      let currentBlock = activeRun[currentIndex];
+      if (!currentBlock) {
+        finishWorkoutTimer();
+        return;
+      }
+
+      let msLeft = blockEndTimeMs - now;
+
+      // Advance across any elapsed blocks using exact wall-clock time
+      while (msLeft <= 0) {
+        const finishedBlock = currentBlock;
+        const overflowMs = msLeft;
+        currentIndex += 1;
+
+        if (currentIndex >= activeRun.length) {
+          playDescendingChime();
+          finishWorkoutTimer();
+          return;
+        }
+
+        currentBlock = activeRun[currentIndex];
+        blockEndTimeMs = now + currentBlock.seconds * 1000 + overflowMs;
+        msLeft = blockEndTimeMs - now;
+        lastAnnouncedSec = null;
+        wakeBufferPlayedForBlock = false;
+
+        if (currentBlock.type === "work") {
+          playAscendingChime();
+        } else if (finishedBlock.type === "work" && currentBlock.type === "rest") {
+          playDescendingChime();
+        }
+      }
+
+      remainingSec = Math.max(0, Math.ceil(msLeft / 1000));
+
+      if (msLeft <= 1200 && !wakeBufferPlayedForBlock) {
+        wakeBufferPlayedForBlock = true;
+        ensureAudioContext();
+        playSilentWakeBuffer(audioCtx.currentTime);
+      }
+
+      if (
+        (currentBlock.type === "prep" || currentBlock.type === "rest") &&
+        remainingSec <= COUNTDOWN_WINDOW &&
+        remainingSec >= 1 &&
+        remainingSec !== lastAnnouncedSec
+      ) {
+        lastAnnouncedSec = remainingSec;
+        playOneSecondCountdownNote(remainingSec);
+      }
+
+      updateTimerDisplay();
+    }
+
+    function startTickInterval() {
+      clearInterval(tickInterval);
+      // Poll every 250ms so wall-clock transitions trigger promptly
+      tickInterval = setInterval(handleTick, 250);
+    }
+
+    function handleActionButton() {
+      if (!schedule.length) return;
+      ensureAudioContext();
+
+      if (isRunning) {
+        remainingSec = Math.max(0, Math.ceil((blockEndTimeMs - Date.now()) / 1000));
+        clearInterval(tickInterval);
+        tickInterval = null;
+        isRunning = false;
+        isPaused = true;
+        phaseLabelEl.textContent = "Paused";
+        phaseLabelEl.className = "phase-label phase-paused";
+        clockDisplayEl.textContent = formatClock(remainingSec);
+        syncActionButton();
+        return;
+      }
+
+      if (isPaused && activeRun.length > 0 && currentIndex >= 0) {
+        isRunning = true;
+        isPaused = false;
+        blockEndTimeMs = Date.now() + remainingSec * 1000;
+        clearScheduleList();
+        updateTimerDisplay();
+        syncActionButton();
+        startTickInterval();
+        return;
+      }
+
+      clearScheduleList();
+      activeRun = buildFullRunList();
+      currentIndex = 0;
+      remainingSec = activeRun[0].seconds;
+      blockEndTimeMs = Date.now() + remainingSec * 1000;
+      lastAnnouncedSec = remainingSec;
+      wakeBufferPlayedForBlock = false;
+      isRunning = true;
+      isPaused = false;
+
+      playOneSecondCountdownNote(remainingSec);
+      updateTimerDisplay();
+      syncActionButton();
+      startTickInterval();
+    }
+
+    function updateTimerDisplay() {
+      const block = activeRun[currentIndex];
+      if (!block) return;
+      phaseLabelEl.textContent = block.label;
+      phaseLabelEl.className = "phase-label " + (
+        block.type === "work" ? "phase-work" :
+        block.type === "rest" ? "phase-rest" : "phase-prep"
+      );
+      clockDisplayEl.textContent = formatClock(remainingSec);
+    }
+
+    function finishWorkoutTimer() {
+      clearInterval(tickInterval);
+      tickInterval = null;
+      isRunning = false;
+      isPaused = false;
+      remainingSec = 0;
+      blockEndTimeMs = 0;
+      phaseLabelEl.textContent = "Complete";
+      phaseLabelEl.className = "phase-label phase-work";
+      clockDisplayEl.textContent = "00:00";
+      syncActionButton();
+    }
+
+    wodInputEl.addEventListener("input", () => {
+      if (isLoaded) {
+        setLoadedState(false);
+      }
+    });
+
+    loadWodBtn.addEventListener("click", loadWorkout);
+    clearWodBtn.addEventListener("click", clearWorkout);
+    actionBtn.addEventListener("click", handleActionButton);
+
+    updateWorkoutDateLabel();
+    loadWodFromJson();
+  </script>
+</body>
+</html>
