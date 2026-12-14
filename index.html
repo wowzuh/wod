@@ -440,8 +440,9 @@
 
     async function loadWodFromJson() {
       try {
-        const cacheBust = WOD_JSON_URL.includes("?") ? `&t=${Date.now()}` : `?t=${Date.now()}`;
-        const res = await fetch(`${WOD_JSON_URL}${cacheBust}`, { cache: "no-store" });
+        const sep = WOD_JSON_URL.includes("?") ? "&" : "?";
+        const url = `${WOD_JSON_URL}${sep}t=${Date.now()}`;
+        const res = await fetch(url, { cache: "no-store" });
         if (!res.ok) return;
 
         const data = await res.json();
@@ -453,7 +454,7 @@
           loadWorkout();
         }
       } catch (_) {
-        // Leave textarea ready for manual paste if wod.json isn't reachable
+        // Keep manual input available if wod.json cannot be fetched
       }
     }
 
